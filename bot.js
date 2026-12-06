@@ -206,6 +206,103 @@ function saveAccessData() {
 }
 
 // ============================================================================
+// STATISTIK (nur Summen: Aufrufe pro Psalm, Suchen, aktive Nutzer pro Tag; Admin zählt nicht mit)
+// ============================================================================
+const STATS_FILE = path.join(DATA_DIR, 'stats.json');
+const STATS_DAYS = 90;
+const STATS_TZ = process.env.STATS_TZ || 'Europe/Berlin';
+let stats = { days: {}, total: {} };
+
+function loadStats() {
+  try {
+    if (fs.existsSync(STATS_FILE)) stats = Object.assign({ days: {}, total: {} }, JSON.parse(fs.readFileSync(STATS_FILE, 'utf-8')));
+  } catch (err) {
+    console.error('❌ Fehler beim Laden der Statistik:', err.message);
+  }
+}
+let statsTimer = null;
+function saveStatsSoon() {
+  clearTimeout(statsTimer);
+  statsTimer = setTimeout(flushStats, 3000);
+}
+function flushStats() {
+  clearTimeout(statsTimer); statsTimer = null;
+  try { writeJSON(STATS_FILE, stats); } catch (err) { console.error('❌ Fehler beim Speichern der Statistik:', err.message); }
+}
+const dayKey = (date = new Date()) => new Intl.DateTimeFormat('sv-SE', { timeZone: STATS_TZ }).format(date); // YYYY-MM-DD
+function statsDay() {
+  const k = dayKey();
+  if (!stats.days[k]) {
+    stats.days[k] = { users: [], views: {}, searches: 0 };
+    const keys = Object.keys(stats.days).sort();
+    while (keys.length > STATS_DAYS) delete stats.days[keys.shift()];
+  }
+  return stats.days[k];
+}
+function trackActive(userId) {
+  if (isAdmin(userId) || !hasAccess(userId)) return;
+  const d = statsDay();
+  if (!d.users.includes(String(userId))) { d.users.push(String(userId)); saveStatsSoon(); }
+}
+function trackView(userId, key) {
+  if (isAdmin(userId)) return;
+  const d = statsDay();
+  d.views[key] = (d.views[key] || 0) + 1;
+  stats.total[key] = (stats.total[key] || 0) + 1;
+  saveStatsSoon();
+}
+function trackSearch(userId) {
+  if (isAdmin(userId)) return;
+  statsDay().searches++;
+  saveStatsSoon();
+}
+
+// Last n days (newest last), including days without activity
+function lastDays(n) {
+  const out = [];
+  for (let i = n - 1; i >= 0; i--) {
+    const k = dayKey(new Date(Date.now() - i * 86400000));
+    out.push([k, stats.days[k] || { users: [], views: {}, searches: 0 }]);
+  }
+  return out;
+}
+function activityReport() {
+  const week = lastDays(7), month = lastDays(30);
+  const uniq = days => new Set(days.flatMap(([, d]) => d.users)).size;
+  const sum = (days, f) => days.reduce((a, [, d]) => a + f(d), 0);
+  const viewsOf = d => Object.values(d.views).reduce((a, b) => a + b, 0);
+  const top = (days, n) => {
+    const c = {};
+    for (const [, d] of days) for (const [k, v] of Object.entries(d.views)) c[k] = (c[k] || 0) + v;
+    return Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, n);
+  };
+  const bars = '▁▂▃▄▅▆▇█';
+  const max = Math.max(1, ...week.map(([, d]) => d.users.length));
+  const chart = week.map(([, d]) => bars[Math.round((d.users.length / max) * 7)]).join('');
+  const line = ([k, v], i) => {
+    const p = psalmByKey.get(k);
+    return `${i + 1}. <b>${esc(k.charAt(0).toUpperCase() + k.slice(1))}</b> ${p ? esc(p.title) : ''} — ${v}`;
+  };
+  const top30 = top(month, 10);
+  const allTime = Object.entries(stats.total).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  const pendingCount = Object.values(accessData.users).filter(u => !u.approved && !u.blocked).length;
+
+  let text = `📈 <b>Активность</b>\n\n`;
+  text += `👥 <b>Активные пользователи</b>\n`;
+  text += `Сегодня: ${statsDay().users.length} · 7 дней: ${uniq(week)} · 30 дней: ${uniq(month)}\n`;
+  text += `<code>${chart}</code>  <i>7 дней: слева неделю назад, справа сегодня</i>\n\n`;
+  text += `📖 Открыто псалмов за 7 дней: ${sum(week, viewsOf)} (30 дней: ${sum(month, viewsOf)})\n`;
+  text += `🔍 Поисков за 7 дней: ${sum(week, d => d.searches)} (30 дней: ${sum(month, d => d.searches)})\n`;
+  if (pendingCount) text += `⏳ Ждут одобрения: ${pendingCount}\n`;
+  text += `\n🏆 <b>Популярные псалмы (30 дней)</b>\n`;
+  text += top30.length ? top30.map(line).join('\n') : '<i>пока нет данных</i>';
+  if (allTime.length) text += `\n\n⭐ <b>За всё время</b>\n` + allTime.map(line).join('\n');
+  text += `\n\n<i>Считаются только одобренные пользователи, без администратора. Хранятся только суммы, без истории отдельных людей.</i>`;
+  return text;
+}
+const activityKeyboard = () => ({ inline_keyboard: [[{ text: '🔄 Обновить', callback_data: 'admin_activity' }]] });
+
+// ============================================================================
 // FAVORITEN VERWALTUNG
 // ============================================================================
 function addFavorite(userId, psalomId) {
@@ -426,6 +523,7 @@ function psalmKeyboard(userId, lang, psalm) {
 }
 
 async function showPsalm(chatId, userId, lang, psalm) {
+  trackView(userId, psalm.id);
   await sendPsalm(chatId, psalm.text, psalmKeyboard(userId, lang, psalm), psalm.collection, psalm.actualNumber);
 }
 
@@ -574,6 +672,7 @@ async function handleMessage(message) {
     }
     return sendMessage(chatId, t(lang, 'not_approved'));
   }
+  trackActive(userId);
 
   if (userState[userId]?.await) {
     if (text.startsWith('/')) delete userState[userId];
@@ -653,13 +752,17 @@ async function handleMessage(message) {
         inline_keyboard: [
           [{ text: t(lang, 'pending'), callback_data: 'admin_pending' }],
           [{ text: t(lang, 'approved'), callback_data: 'admin_approved' }],
-          [{ text: t(lang, 'statistics'), callback_data: 'admin_stats' }]
+          [{ text: t(lang, 'statistics'), callback_data: 'admin_stats' }],
+          [{ text: '📈 Активность', callback_data: 'admin_activity' }]
         ]
       };
       await sendMessage(chatId, t(lang, 'admin_panel'), keyboard);
+    } else if (command === '/stats' && isAdmin(userId)) {
+      await sendMessage(chatId, activityReport(), activityKeyboard());
     }
   } else {
     // Обработка поиска
+    trackSearch(userId);
     const results = searchPsalm(text, null, lang);
     if (results && results.length > 0) {
       // Wenn nur 1 Ergebnis: direkt anzeigen
@@ -709,6 +812,7 @@ async function handleCallbackQuery(query) {
     await answerCallback(query.id, t(lang, 'not_approved'));
     return;
   }
+  trackActive(userId);
 
   if (data === 'show_collections') {
     const collections = collectionsList();
@@ -1083,6 +1187,8 @@ async function handleCallbackQuery(query) {
       await sendMessage(unblockUserId, '✅ Вы были разблокированы.');
       await editMessage(chatId, messageId, `✅ Пользователь разблокирован`);
     }
+  } else if (data === 'admin_activity') {
+    await editMessage(chatId, messageId, activityReport(), activityKeyboard());
   } else if (data === 'admin_stats') {
     const total = Object.keys(accessData.users).length;
     const approvedCount = Object.values(accessData.users).filter(u => u.approved && !u.blocked).length;
@@ -1247,6 +1353,7 @@ app.listen(PORT, async () => {
   loadPsalms();
   loadAccessData();
   loadFavorites();
+  loadStats();
   console.log(`💾 Daten in ${path.resolve(DATA_DIR)}`);
 
   try {
@@ -1274,3 +1381,11 @@ app.listen(PORT, async () => {
     console.error('❌ Webhook-Fehler:', err.message);
   }
 });
+
+// Save pending statistics before Railway stops or sleeps the container
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, () => {
+    if (statsTimer) flushStats();
+    process.exit(0);
+  });
+}
