@@ -752,15 +752,7 @@ async function handleMessage(message) {
 
       await sendMessage(chatId, text, keyboard);
     } else if (command === '/admin' && isAdmin(userId)) {
-      const keyboard = {
-        inline_keyboard: [
-          [{ text: t(lang, 'pending'), callback_data: 'admin_pending' }],
-          [{ text: t(lang, 'approved'), callback_data: 'admin_approved' }],
-          [{ text: t(lang, 'statistics'), callback_data: 'admin_stats' }],
-          [{ text: '📈 Активность', callback_data: 'admin_activity' }]
-        ]
-      };
-      await sendMessage(chatId, t(lang, 'admin_panel'), keyboard);
+      await sendMessage(chatId, t(lang, 'admin_panel'), adminPanelKeyboard(lang));
     } else if (command === '/stats' && isAdmin(userId)) {
       await sendMessage(chatId, activityReport(), activityKeyboard());
     }
@@ -802,6 +794,20 @@ async function handleMessage(message) {
 // ============================================================================
 // CALLBACK QUERY HANDLER
 // ============================================================================
+function adminPanelKeyboard(lang) {
+  const blockedCount = Object.values(accessData.users).filter(u => u.blocked).length;
+  return {
+    inline_keyboard: [
+      [{ text: t(lang, 'pending'), callback_data: 'admin_pending' }],
+      [{ text: t(lang, 'approved'), callback_data: 'admin_approved' }],
+      [{ text: `🚫 Заблокированные (${blockedCount})`, callback_data: 'admin_blocked' }],
+      [{ text: t(lang, 'statistics'), callback_data: 'admin_stats' }],
+      [{ text: '📈 Активность', callback_data: 'admin_activity' }]
+    ]
+  };
+}
+const adminBackRow = lang => [{ text: '🛡️ Админ-панель', callback_data: 'admin_menu' }];
+
 async function handleCallbackQuery(query) {
   const chatId = query.message.chat.id;
   const messageId = query.message.message_id;
@@ -1116,6 +1122,7 @@ async function handleCallbackQuery(query) {
         { text: `${u.firstName} (@${u.username})`, callback_data: `admin_user_${u.userId}` }
       ])
     };
+    keyboard.inline_keyboard.push(adminBackRow(lang));
     await editMessage(chatId, messageId, text, keyboard);
   } else if (data === 'admin_approved') {
     const approved = Object.values(accessData.users).filter(u => u.approved && !u.blocked);
@@ -1125,7 +1132,20 @@ async function handleCallbackQuery(query) {
         { text: `${u.firstName} (@${u.username})`, callback_data: `admin_user_${u.userId}` }
       ])
     };
+    keyboard.inline_keyboard.push(adminBackRow(lang));
     await editMessage(chatId, messageId, text, keyboard);
+  } else if (data === 'admin_blocked') {
+    const blocked = Object.values(accessData.users).filter(u => u.blocked);
+    let text = `🚫 Заблокированные (${blocked.length}):\n\n` + (blocked.length ? 'Нажмите на пользователя, чтобы разблокировать.' : 'Никто не заблокирован.');
+    const keyboard = {
+      inline_keyboard: blocked.map(u => [
+        { text: `${u.firstName}${u.username ? ` (@${u.username})` : ''}`, callback_data: `admin_user_${u.userId}` }
+      ])
+    };
+    keyboard.inline_keyboard.push(adminBackRow(lang));
+    await editMessage(chatId, messageId, text, keyboard);
+  } else if (data === 'admin_menu') {
+    await editMessage(chatId, messageId, t(lang, 'admin_panel'), adminPanelKeyboard(lang));
   } else if (data.startsWith('admin_user_')) {
     const adminUserId = data.replace('admin_user_', '');
     const user = accessData.users[adminUserId];
@@ -1164,7 +1184,7 @@ async function handleCallbackQuery(query) {
     }
     
     keyboard.inline_keyboard.push([
-      { text: t(lang, 'back'), callback_data: 'admin_pending' }
+      { text: t(lang, 'back'), callback_data: user.blocked ? 'admin_blocked' : user.approved ? 'admin_approved' : 'admin_pending' }
     ]);
     
     await editMessage(chatId, messageId, text, keyboard);
@@ -1178,7 +1198,13 @@ async function handleCallbackQuery(query) {
       saveAccessData();
       
       await sendMessage(blockUserId, '🚫 Вы были заблокированы.');
-      await editMessage(chatId, messageId, `✅ Пользователь заблокирован`);
+      await editMessage(chatId, messageId, `✅ Пользователь заблокирован: ${esc(user.firstName || '')}`, {
+        inline_keyboard: [
+          [{ text: '↩️ Отменить (разблокировать)', callback_data: `unblock_${blockUserId}` }],
+          [{ text: '🚫 Заблокированные', callback_data: 'admin_blocked' }],
+          adminBackRow(lang)
+        ]
+      });
     }
   } else if (data.startsWith('unblock_')) {
     const unblockUserId = data.replace('unblock_', '');
@@ -1189,7 +1215,12 @@ async function handleCallbackQuery(query) {
       saveAccessData();
       
       await sendMessage(unblockUserId, '✅ Вы были разблокированы.');
-      await editMessage(chatId, messageId, `✅ Пользователь разблокирован`);
+      await editMessage(chatId, messageId, `✅ Пользователь разблокирован: ${esc(user.firstName || '')}${user.approved ? '' : '\n\nЗаявка ещё не одобрена — её можно одобрить в карточке пользователя.'}`, {
+        inline_keyboard: [
+          [{ text: '👤 Карточка пользователя', callback_data: `admin_user_${unblockUserId}` }],
+          adminBackRow(lang)
+        ]
+      });
     }
   } else if (data === 'admin_activity') {
     await editMessage(chatId, messageId, activityReport(), activityKeyboard());
