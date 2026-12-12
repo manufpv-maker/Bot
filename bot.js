@@ -38,7 +38,7 @@ const translations = {
   ru: {
     welcome: '🙏 Добро пожаловать в Сборник Псалмов!',
     search_help: 'Как искать:\n• Введите номер: <code>5</code>\n• Введите название: <code>Радость</code>\n• Введите код сборника + номер: <code>п5</code>, <code>к10</code>',
-    commands: 'Команды:\n/start - Начало\n/help - Справка\n/papki - Общие папки\n/favorites - Избранное\n/glavy - Все сборники',
+    commands: 'Команды:\n/start — главное меню\n/app — открыть сборник\n/glavy — все сборники\n/papki — общие папки\n/favorites — избранное\n/help — как искать',
     all_collections: '📚 Все сборники',
     search_placeholder: '🔍 Введите номер, название или код сборника',
     new_search: '🔍 Новый поиск',
@@ -718,6 +718,10 @@ async function handleMessage(message) {
 
         await sendMessage(chatId, helpText, keyboard);
       }
+    } else if (command === '/app') {
+      await sendMessage(chatId, '📖 <b>Сборник псалмов</b>\nВсе псалмы, поиск и общие папки в приложении:', {
+        inline_keyboard: [[{ text: t(lang, 'open_app'), web_app: { url: MINIAPP_URL } }]]
+      });
     } else if (command === '/help') {
       const helpText = `${t(lang, 'welcome')}\n\n${t(lang, 'search_help')}\n\n${t(lang, 'commands')}`;
       await sendMessage(chatId, helpText);
@@ -1346,6 +1350,41 @@ app.post('/api/admin/block', (req, res) => {
 });
 
 // ============================================================================
+// BEFEHLSMENÜ
+// ============================================================================
+const USER_COMMANDS = [
+  { command: 'start', description: '🏠 Главное меню' },
+  { command: 'app', description: '📖 Открыть сборник' },
+  { command: 'glavy', description: '📚 Все сборники' },
+  { command: 'papki', description: '📁 Общие папки' },
+  { command: 'favorites', description: '❤️ Избранное' },
+  { command: 'help', description: '❓ Как искать' }
+];
+const ADMIN_COMMANDS = USER_COMMANDS.concat([
+  { command: 'admin', description: '🛡️ Админ-панель' },
+  { command: 'stats', description: '📈 Активность' }
+]);
+
+// Telegram shows the most specific menu it has (a language- or chat-type-specific one beats the default),
+// so old menus set for single languages or for private chats are removed before the new one is set.
+async function setupCommandMenu() {
+  const api = (method, body) => axios.post(`${TELEGRAM_API}/${method}`, body).catch(err => {
+    console.error(`❌ ${method}:`, err.response?.data?.description || err.message);
+  });
+  const scopes = [{ type: 'default' }, { type: 'all_private_chats' }, { type: 'all_group_chats' }];
+  for (const scope of scopes) {
+    for (const language_code of ['ru', 'de', 'uk', 'en', 'be', 'kk']) {
+      await api('deleteMyCommands', { scope, language_code });
+    }
+  }
+  await api('deleteMyCommands', { scope: { type: 'all_private_chats' } });
+  await api('deleteMyCommands', { scope: { type: 'all_group_chats' } });
+  await api('setMyCommands', { commands: USER_COMMANDS, scope: { type: 'default' } });
+  if (ADMIN_CHAT_ID) await api('setMyCommands', { commands: ADMIN_COMMANDS, scope: { type: 'chat', chat_id: Number(ADMIN_CHAT_ID) } });
+  console.log('✅ Befehlsmenü gesetzt');
+}
+
+// ============================================================================
 // SERVER STARTEN
 // ============================================================================
 app.listen(PORT, async () => {
@@ -1356,19 +1395,7 @@ app.listen(PORT, async () => {
   loadStats();
   console.log(`💾 Daten in ${path.resolve(DATA_DIR)}`);
 
-  try {
-    await axios.post(`${TELEGRAM_API}/setMyCommands`, {
-      commands: [
-        { command: 'start', description: 'Начало' },
-        { command: 'papki', description: 'Общие папки' },
-        { command: 'favorites', description: 'Избранное' },
-        { command: 'glavy', description: 'Все сборники' },
-        { command: 'help', description: 'Справка' }
-      ]
-    });
-  } catch (err) {
-    console.error('❌ setMyCommands:', err.message);
-  }
+  await setupCommandMenu();
 
   const webhookUrl = `https://bot-production-8b3a.up.railway.app/api/telegram/webhook`;
   try {
