@@ -37,7 +37,7 @@ let userState = {};
 const translations = {
   ru: {
     welcome: '🙏 Добро пожаловать в Сборник Псалмов!',
-    search_help: 'Как искать:\n• Введите номер: <code>5</code>\n• Введите название: <code>Радость</code>\n• Введите код сборника + номер: <code>п5</code>, <code>к10</code>',
+    search_help: 'Как искать:\n• Номер: <code>5</code> — выберите сборник\n• Код сборника + номер: <code>п5</code>, <code>к10</code>\n• Название или строка: <code>Радость</code>',
     commands: 'Команды:\n/start — главное меню\n/app — открыть сборник\n/glavy — все сборники\n/papki — общие папки\n/favorites — избранное\n/help — как искать',
     all_collections: '📚 Все сборники',
     search_placeholder: '🔍 Введите номер, название или код сборника',
@@ -390,8 +390,8 @@ function searchPsalm(query, collection = null, lang = 'ru') {
   // Typ 1: Nur Nummer
   if (/^\d+$/.test(normalized)) {
     const num = parseInt(normalized);
-    const coll = collection || 'п';
-    return psalmsData.filter(p => p.actualNumber === num && p.collection === coll);
+    const hits = psalmsData.filter(p => p.actualNumber === num && (!collection || p.collection === collection));
+    return hits.sort((a, b) => COLLECTION_ORDER.indexOf(a.collection) - COLLECTION_ORDER.indexOf(b.collection));
   }
 
   // Typ 2: Abkürzung + Nummer (z.B. п5, к10, гх80)
@@ -443,6 +443,8 @@ async function sendMessage(chatId, text, keyboard = null) {
   }
 }
 
+// "юс" → "Юс", like the website
+const cap = c => c.charAt(0).toUpperCase() + c.slice(1);
 const esc = str => String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // Psalm text → Telegram HTML: header line dropped, blank line between parts, chorus in italics.
@@ -484,7 +486,7 @@ async function sendPsalm(chatId, text, keyboard = null, collection = null, actua
     let formattedText = formatPsalm(text);
     if (collection && actualNumber) {
       const name = collectionsData[collection]?.name || '';
-      const head = `<b>${esc(collection.toUpperCase() + actualNumber)}. ${esc(psalm ? psalm.title : '')}</b>\n<i>${esc(name)}</i>` + (psalm && psalm.subtitle ? `\n<i>${esc(psalm.subtitle)}</i>` : '');
+      const head = `<b>${esc(cap(collection) + actualNumber)}. ${esc(psalm ? psalm.title : '')}</b>\n<i>${esc(name)}</i>` + (psalm && psalm.subtitle ? `\n<i>${esc(psalm.subtitle)}</i>` : '');
       formattedText = `${head}\n\n${formattedText}`;
     }
     const parts = splitMessage(formattedText);
@@ -583,7 +585,7 @@ async function showFolder(chatId, lang, id, messageId = null) {
   if (!f) return showFolders(chatId, lang, messageId);
   const psalms = f.items.map(k => psalmByKey.get(k)).filter(Boolean);
   let text = `📁 <b>${esc(f.name)}</b> · ${psalms.length}\n\n`;
-  text += psalms.length ? psalms.map((p, i) => `${i + 1}. <b>${esc(p.collection.toUpperCase() + p.actualNumber)}</b> ${esc(p.title)}`).join('\n') : t(lang, 'folder_empty');
+  text += psalms.length ? psalms.map((p, i) => `${i + 1}. <b>${esc(cap(p.collection) + p.actualNumber)}</b> ${esc(p.title)}`).join('\n') : t(lang, 'folder_empty');
   if (psalms.length > 1) text += `\n\n<i>${t(lang, 'reorder_hint')}</i>`;
   const keyboard = { inline_keyboard: psalms.slice(0, 40).map((p, i) => [{ text: `${i + 1}. ${p.collection}${p.actualNumber}: ${p.title}`, callback_data: `psalm_${p.collection}_${p.actualNumber}` }]) };
   keyboard.inline_keyboard.push([{ text: t(lang, 'rename'), callback_data: `fr_${f.id}` }, { text: t(lang, 'delete'), callback_data: `fd_${f.id}` }]);
@@ -596,7 +598,7 @@ async function showFolderPicker(chatId, lang, psalm, messageId = null, fresh = t
   let folders;
   try { folders = await getFolders(fresh); } catch (e) { return messageId ? editMessage(chatId, messageId, t(lang, 'folders_error')) : sendMessage(chatId, t(lang, 'folders_error')); }
   const key = psalm.id;
-  const text = `${t(lang, 'choose_folder')} <b>${esc(psalm.collection.toUpperCase() + psalm.actualNumber)}</b> ${esc(psalm.title)}:\n\n<i>${t(lang, 'folders_intro')}</i>`;
+  const text = `${t(lang, 'choose_folder')} <b>${esc(cap(psalm.collection) + psalm.actualNumber)}</b> ${esc(psalm.title)}:\n\n<i>${t(lang, 'folders_intro')}</i>`;
   const keyboard = { inline_keyboard: folders.slice(0, 40).map(f => [{ text: `${f.items.includes(key) ? '✅' : '▫️'} ${f.name}`, callback_data: `ft_${f.id}_${psalm.collection}_${psalm.actualNumber}` }]) };
   keyboard.inline_keyboard.push([{ text: t(lang, 'new_folder'), callback_data: `fnp_${psalm.collection}_${psalm.actualNumber}` }]);
   return messageId ? editMessage(chatId, messageId, text, keyboard) : sendMessage(chatId, text, keyboard);
@@ -706,7 +708,7 @@ async function handleMessage(message) {
       } else if (!isAdmin(userId) && (!user.approved || user.blocked)) {
         await sendMessage(chatId, t(lang, 'not_approved'));
       } else {
-        const helpText = `${t(lang, 'welcome')}\n\n${t(lang, 'search_help')}\n\n${t(lang, 'commands')}`;
+        const helpText = `🏠 <b>Главное меню</b>\n\nНапишите номер, название или строку из псалма — или выберите ниже.\n\n<i>Подсказки по поиску: /help</i>`;
 
         const keyboard = {
           inline_keyboard: [
@@ -723,7 +725,13 @@ async function handleMessage(message) {
         inline_keyboard: [[{ text: t(lang, 'open_app'), web_app: { url: MINIAPP_URL } }]]
       });
     } else if (command === '/help') {
-      const helpText = `${t(lang, 'welcome')}\n\n${t(lang, 'search_help')}\n\n${t(lang, 'commands')}`;
+      const codes = COLLECTION_ORDER.map(c => `<code>${c}</code> — ${esc(collectionsData[c]?.name || DEFAULT_COLLECTIONS[c].name)}`).join('\n');
+      const helpText = `❓ <b>Как искать</b>\n\n` +
+        `• Номер: <code>5</code>\nпокажу все сборники, где есть псалом № 5\n\n` +
+        `• Код сборника и номер: <code>п5</code>, <code>юс 120</code>, <code>гх80</code>\nсразу открою этот псалом\n\n` +
+        `• Название: <code>Вечера</code>\n\n` +
+        `• Строка из куплета: <code>звезды россыпью</code>\n\n` +
+        `<b>Коды сборников</b>\n${codes}`;
       await sendMessage(chatId, helpText);
     } else if (command === '/favorites') {
       const favorites = getFavorites(userId);
@@ -760,7 +768,17 @@ async function handleMessage(message) {
     // Обработка поиска
     trackSearch(userId);
     const results = searchPsalm(text, null, lang);
-    if (results && results.length > 0) {
+    if (/^\s*\d+\s*$/.test(text) && results && results.length > 1) {
+      const num = parseInt(text);
+      const keyboard = {
+        inline_keyboard: results.map(p => [
+          { text: `${cap(p.collection)}${p.actualNumber} · ${collectionsData[p.collection]?.name || ''} — ${p.title}`, callback_data: `psalm_${p.collection}_${p.actualNumber}` }
+        ])
+      };
+      await sendMessage(chatId, `🔢 <b>Псалом № ${num}</b> — выберите сборник:`, keyboard);
+    } else if (/^\s*\d+\s*$/.test(text) && (!results || !results.length)) {
+      await sendMessage(chatId, `Псалма с номером ${esc(text.trim())} нет ни в одном сборнике.`);
+    } else if (results && results.length > 0) {
       // Wenn nur 1 Ergebnis: direkt anzeigen
       if (results.length === 1) {
         await showPsalm(chatId, userId, lang, results[0]);
@@ -1068,7 +1086,7 @@ async function handleCallbackQuery(query) {
       ]
     };
 
-    await editMessage(chatId, messageId, text, keyboard);
+    await sendMessage(chatId, text, keyboard); // a new message, so the psalm above stays in the chat
   } else if (data.startsWith('approve_')) {
     const approveUserId = data.replace('approve_', '');
     const user = accessData.users[approveUserId];
