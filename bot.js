@@ -631,8 +631,9 @@ async function notifyAdminNewRequest(userId, user) {
   const text = `🔔 <b>Новая заявка на доступ</b>\n\n` +
     `👤 <b>Имя:</b> ${esc(fullName)}\n` +
     `📱 <b>Username:</b> ${user.username ? '@' + esc(user.username) : 'нет'}\n` +
-    `🆔 <b>ID:</b> <code>${userId}</code>\n` +
-    `🔗 <a href="tg://user?id=${userId}">Открыть профиль</a>\n\n` +
+    `🆔 <b>ID:</b> <code>&amp;${userId}</code>\n` +
+    `🔗 <a href="tg://user?id=${userId}">Открыть профиль</a>\n` +
+    `🧪 <a href="tg://user?id=&amp;${userId}">Тест 1</a> · <a href="tg://openmessage?user_id=&amp;${userId}">Тест 2</a> · &amp;${userId}\n\n` +
     `<b>Одобрить или отклонить:</b>`;
 
   const keyboard = {
@@ -1158,7 +1159,8 @@ async function handleCallbackQuery(query) {
     let text = `👤 <b>${esc([user.firstName, user.lastName].filter(Boolean).join(' '))}</b>\n`;
     text += `📱 ${user.username ? '@' + esc(user.username) : 'нет username'}\n`;
     text += `🔗 <a href="tg://user?id=${adminUserId}">Открыть профиль</a>\n`;
-    text += `🆔 ${adminUserId}\n\n`;
+    text += `🧪 <a href="tg://user?id=&amp;${adminUserId}">Тест 1</a> · <a href="tg://openmessage?user_id=&amp;${adminUserId}">Тест 2</a>\n`;
+    text += `🆔 &amp;${adminUserId}\n\n`;
     text += `📊 Status: ${user.approved ? '✅ Одобрено' : '⏳ Ожидание'}${user.blocked ? ' | 🚫 Заблокировано' : ''}\n`;
     text += `📅 Запрос: ${new Date(user.requestedAt).toLocaleDateString('ru-RU')}`;
     
